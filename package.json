@@ -1,0 +1,13 @@
+{
+  "name": "echoes-of-night-multiplayer",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Echoes of Night browser multiplayer horror game prototype",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "dependencies": {
+    "ws": "^8.18.0"
+  }
+}

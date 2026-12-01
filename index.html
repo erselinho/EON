@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Echoes of Night — Multiplayer</title>
+<style>
+*{box-sizing:border-box}html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#020504;color:#e8eee9;font-family:Georgia,serif}
+#game{display:block;width:100%;height:100%}#hud{position:fixed;inset:0;pointer-events:none}
+#title{position:absolute;top:4%;width:100%;text-align:center;letter-spacing:.38em;font-size:clamp(18px,3vw,32px);text-shadow:0 0 18px #a9c4b4}
+#stats{position:absolute;top:18px;left:20px;font:13px/1.7 Arial;color:#d3ded6;text-shadow:0 2px 5px #000}
+#hint{position:absolute;bottom:5%;width:100%;text-align:center;font:11px Arial;letter-spacing:.13em;color:#dce4df;text-shadow:0 2px 8px #000}
+#vignette{position:absolute;inset:0;background:radial-gradient(ellipse,transparent 30%,rgba(0,0,0,.72) 100%)}
+#flash{position:absolute;inset:0;background:#fff;opacity:0}
+#overlay{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:radial-gradient(ellipse,#14201b 0%,#030605 72%);z-index:5;text-align:center;overflow:auto}
+.panel{width:min(560px,94vw);padding:28px 24px;background:rgba(4,10,7,.76);border:1px solid #415348;box-shadow:0 15px 70px #000}
+h1{font:500 clamp(30px,6vw,54px) Georgia;letter-spacing:.18em;margin:0 0 8px}.sub{font:10px Arial;letter-spacing:.22em;color:#9eafa4;margin-bottom:22px}
+p{font:13px/1.7 Arial;color:#c2ccc5}label{display:block;text-align:left;font:11px Arial;letter-spacing:.12em;color:#aebdb3;margin:14px 0 6px}
+input,select{width:100%;padding:12px;background:#0b1510;border:1px solid #526458;color:#edf3ef;font:14px Arial;outline:none}
+button{padding:12px 17px;border:1px solid #9eafa4;background:transparent;color:#edf3ef;letter-spacing:.12em;cursor:pointer;font:11px Arial}
+button:hover{background:#dce8df;color:#07100b}button.primary{background:#dce8df;color:#07100b;font-weight:bold}
+.actions{display:grid;grid-template-columns:1fr 1fr;gap:9px;margin-top:12px}
+#lobbyStatus{font:12px/1.5 Arial;color:#d2e3d7;margin-top:12px;min-height:18px}
+#roomInfo{display:none;border:1px solid #526458;padding:12px;margin-top:14px;font:12px Arial}
+#roomCode{font:bold 22px Georgia;letter-spacing:.2em;color:#fff}
+#roster{font:12px/1.7 Arial;color:#cbd7ce;text-align:left;margin-top:8px;max-height:110px;overflow:auto}
+#scare{position:fixed;inset:0;background:#000;z-index:8;display:none;align-items:center;justify-content:center;color:#fff;text-align:center}
+#scare b{font:clamp(25px,5vw,60px) Georgia;letter-spacing:.15em}
+@media(max-width:500px){.actions{grid-template-columns:1fr}#stats{top:8px;left:8px;font-size:11px}}
+</style>
+</head>
+<body>
+<canvas id="game"></canvas>
+<div id="hud"><div id="title">ECHOES OF NIGHT</div>
+<div id="stats">FRAGMENTS: <b id="count">0 / 8</b><br>ROOM: <b id="roomLabel">—</b><br>TEAM: <b id="teamLabel">—</b><br>PLAYERS: <b id="playerCount">1</b></div>
+<div id="hint">W A S D — MOVE &nbsp; • &nbsp; MOUSE — LOOK &nbsp; • &nbsp; SHIFT — RUN &nbsp; • &nbsp; CLICK — LOCK MOUSE</div>
+<div id="vignette"></div><div id="flash"></div></div>
+<div id="overlay"><div class="panel">
+<h1>ECHOES<br>OF NIGHT</h1><div class="sub">ONLINE CO-OP SURVIVAL HORROR</div>
+<p>Bir oda oluştur, arkadaşlarını oda koduyla davet et. İki takım aynı ormanda sekiz anı parçası için yarışır. Orman herkesi avlar.</p>
+<label>OYUNCU ADI</label><input id="playerName" maxlength="18" placeholder="Adını yaz" value="Player">
+<label>TAKIMINI SEÇ</label><select id="teamChoice"><option value="A">TEAM A</option><option value="B">TEAM B</option></select>
+<div class="actions"><button class="primary" id="createRoom">ODA OLUŞTUR</button><button id="joinRoom">ODAYA KATIL</button></div>
+<label>ODA KODU (katılmak için)</label><input id="roomInput" maxlength="6" placeholder="ÖRN. NIGHT">
+<div id="lobbyStatus">Bağlanmak için oda oluştur veya bir oda kodu gir.</div>
+<div id="roomInfo"><div>ODA KODUN</div><div id="roomCode">------</div><div id="roster"></div><p>Arkadaşların bu kodla katılabilir. Herkes hazır olduğunda oyuna girin.</p><button class="primary" id="startGame">ORMANA GİR</button></div>
+<p style="font-size:10px;color:#718078">Online oyun için sunucu bağlantısı gerekir. En iyi deneyim için kulaklık kullan.</p>
+</div></div>
+<div id="scare"><div><b>IT FOUND YOU.</b><p>THE FOREST REMEMBERS.</p><button onclick="location.reload()">REJOIN</button></div></div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r152/three.min.js"></script>
+<script>
+(()=>{
+const $=id=>document.getElementById(id), canvas=$('game'), overlay=$('overlay');
+let ws=null,room=null,playerId=null,team='A',playerName='Player',started=false,locked=false,dead=false;
+let remotePlayers={},remoteMeshes={},foundPages=new Set(),myFound=0;
+const setStatus=s=>$('lobbyStatus').textContent=s;
+function send(type,data={}){if(ws&&ws.readyState===1)ws.send(JSON.stringify({type,...data}))}
+function connect(){
+ return new Promise((resolve,reject)=>{
+  const proto=location.protocol==='https:'?'wss':'ws';
+  ws=new WebSocket(`${proto}://${location.host}`);
+  ws.onopen=()=>resolve();ws.onerror=()=>reject(new Error('Sunucuya bağlanılamadı.'));
+  ws.onmessage=e=>{let m;try{m=JSON.parse(e.data)}catch{return}handleMessage(m)};
+  ws.onclose=()=>{if(started)setStatus('Sunucu bağlantısı kesildi. Sayfayı yenileyip tekrar katıl.')}
+ })
+}
+function handleMessage(m){
+ if(m.type==='joined'){room=m.room;playerId=m.playerId;team=m.team;remotePlayers=m.players||{};$('roomCode').textContent=room;$('roomInfo').style.display='block';$('roomLabel').textContent=room;$('teamLabel').textContent='TEAM '+team;updateRoster();setStatus('Odaya katıldın. Arkadaşlarını davet et.')}
+ if(m.type==='state'){remotePlayers=m.players||{};foundPages=new Set(m.foundPages||[]);updateRoster();if(started)syncRemotePlayers()}
+ if(m.type==='player-joined'){remotePlayers[m.player.id]=m.player;updateRoster();syncRemotePlayers()}
+ if(m.type==='player-left'){delete remotePlayers[m.playerId];removeRemote(m.playerId);updateRoster()}
+ if(m.type==='page-found'){foundPages=new Set(m.foundPages);updatePageState();updateTeamScore(m.scores)}
+ if(m.type==='error')setStatus(m.message||'Bir hata oluştu.');
+ if(m.type==='game-started'){started=true;overlay.style.display='none';}
+ if(m.type==='team-won'){setStatus('TEAM '+m.team+' KAZANDI!');}
+}
+function updateRoster(){let vals=Object.values(remotePlayers);$('playerCount').textContent=String(Math.max(1,vals.length));$('roster').innerHTML=vals.map(p=>`${escapeHtml(p.name)} — TEAM ${p.team}${p.id===playerId?' (SEN)':''}`).join('<br>')}
+function escapeHtml(s){return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
+$('createRoom').onclick=async()=>{try{playerName=$('playerName').value.trim()||'Player';team=$('teamChoice').value;setStatus('Sunucuya bağlanılıyor...');await connect();send('create-room',{name:playerName,team})}catch(e){setStatus(e.message+' Render sunucusunu çalıştırdığından emin ol.')}};
+$('joinRoom').onclick=async()=>{try{playerName=$('playerName').value.trim()||'Player';team=$('teamChoice').value;let code=$('roomInput').value.trim().toUpperCase();if(!code)throw new Error('Önce oda kodunu gir.');setStatus('Odaya bağlanılıyor...');await connect();send('join-room',{name:playerName,team,room:code})}catch(e){setStatus(e.message)}};
+$('startGame').onclick=()=>{if(!room)return;send('start-game');overlay.style.display='none';started=true;canvas.requestPointerLock()};
+const renderer=new THREE.WebGLRenderer({canvas,antialias:false});renderer.setPixelRatio(Math.min(devicePixelRatio,1.5));renderer.setSize(innerWidth,innerHeight);
+const scene=new THREE.Scene();scene.background=new THREE.Color(0x020604);scene.fog=new THREE.FogExp2(0x07100b,.038);
+const camera=new THREE.PerspectiveCamera(72,innerWidth/innerHeight,.1,180);camera.position.set(0,1.7,8);
+const clock=new THREE.Clock();scene.add(new THREE.HemisphereLight(0x52675a,0x080b09,.42));
+const moon=new THREE.DirectionalLight(0x9eb8a5,.35);moon.position.set(-15,24,8);scene.add(moon);
+const ground=new THREE.Mesh(new THREE.PlaneGeometry(220,220),new THREE.MeshStandardMaterial({color:0x101a13,roughness:1}));ground.rotation.x=-Math.PI/2;ground.position.y=-.08;scene.add(ground);
+const bark=new THREE.MeshStandardMaterial({color:0x171d17,roughness:1}),leaves=new THREE.MeshStandardMaterial({color:0x101b13,roughness:1});
+let seed=7341;function rand(){seed=(seed*1664525+1013904223)>>>0;return seed/4294967296}
+for(let i=0;i<180;i++){let a=rand()*Math.PI*2,r=13+rand()*76,g=new THREE.Group();g.position.set(Math.cos(a)*r,0,Math.sin(a)*r);g.scale.setScalar(.65+rand()*.9);let tr=new THREE.Mesh(new THREE.CylinderGeometry(.22,.42,5.8,5),bark);tr.position.y=2.9;g.add(tr);for(let j=0;j<3;j++){let c=new THREE.Mesh(new THREE.ConeGeometry(1.65-j*.25,3.1,6),leaves);c.position.y=5.2+j*1.1;g.add(c)}scene.add(g)}
+for(let i=0;i<22;i++){let l=new THREE.Mesh(new THREE.CylinderGeometry(.16,.2,3+rand()*3,5),bark);l.rotation.z=Math.PI/2;l.rotation.y=rand()*Math.PI;l.position.set((rand()-.5)*95,.18,(rand()-.5)*95);scene.add(l)}
+const flashlight=new THREE.SpotLight(0xddebdc,4.2,27,Math.PI/7,.45,1.4);camera.add(flashlight);flashlight.target.position.set(0,0,-1);camera.add(flashlight.target);scene.add(camera);
+const pages=[],pageMat=new THREE.MeshStandardMaterial({color:0xd9d9c6,emissive:0x303329});
+for(let i=0;i<8;i++){let a=i*Math.PI*.72+.4,r=12+(i%3)*7,g=new THREE.Group();g.position.set(Math.cos(a)*r,1.45,Math.sin(a)*r-10);let p=new THREE.Mesh(new THREE.PlaneGeometry(.62,.82),pageMat);g.add(p);let glow=new THREE.PointLight(0xc9e5ce,.5,3);glow.position.z=.3;g.add(glow);scene.add(g);pages.push(g)}
+const creature=new THREE.Group();scene.add(creature);const black=new THREE.MeshStandardMaterial({color:0x010202});
+let body=new THREE.Mesh(new THREE.CylinderGeometry(.22,.42,2.7,7),black);body.position.y=2.2;creature.add(body);let head=new THREE.Mesh(new THREE.SphereGeometry(.29,8,8),black);head.scale.set(.8,1.25,.65);head.position.y=3.75;creature.add(head);
+for(let s of [-1,1]){let a=new THREE.Mesh(new THREE.CylinderGeometry(.09,.13,2.25,6),black);a.position.set(s*.48,2.25,0);creature.add(a);let l=new THREE.Mesh(new THREE.CylinderGeometry(.12,.15,2.2,6),black);l.position.set(s*.2,.65,0);creature.add(l)}creature.visible=false;
+const remoteMat=new THREE.MeshStandardMaterial({color:0x789584,emissive:0x17291e});
+function syncRemotePlayers(){for(const [id,p] of Object.entries(remotePlayers)){if(id===playerId)continue;let mesh=remoteMeshes[id];if(!mesh){mesh=new THREE.Group();let torso=new THREE.Mesh(new THREE.CapsuleGeometry(.28,.9,3,6),remoteMat);torso.position.y=1;mesh.add(torso);let lamp=new THREE.PointLight(0xa9e5bb,.5,4);lamp.position.y=1.6;mesh.add(lamp);scene.add(mesh);remoteMeshes[id]=mesh}mesh.position.set(p.x||0,0,p.z||0);mesh.rotation.y=p.yaw||0;}}
+function removeRemote(id){if(remoteMeshes[id]){scene.remove(remoteMeshes[id]);delete remoteMeshes[id]}}
+function updatePageState(){pages.forEach((p,i)=>{p.visible=!foundPages.has(i)});$('count').textContent=foundPages.size+' / 8'}
+function updateTeamScore(scores){if(scores){let a=scores.A||0,b=scores.B||0;$('stats').innerHTML=`FRAGMENTS: <b id="count">${foundPages.size} / 8</b><br>ROOM: <b>${room}</b><br>TEAM: <b>${team}</b><br>TEAM A: ${a} &nbsp; TEAM B: ${b}<br>PLAYERS: ${$('playerCount').textContent}`}}
+let yaw=0,pitch=0,enemyTimer=0,lastSend=0,sendAccum=0;
+const keys={};addEventListener('keydown',e=>keys[e.code]=true);addEventListener('keyup',e=>keys[e.code]=false);
+canvas.addEventListener('click',()=>{if(started&&!dead)canvas.requestPointerLock()});document.addEventListener('pointerlockchange',()=>locked=document.pointerLockElement===canvas);
+document.addEventListener('mousemove',e=>{if(locked){yaw-=e.movementX*.0022;pitch=Math.max(-1.25,Math.min(1.25,pitch-e.movementY*.0018))}});
+function endGame(){if(dead)return;dead=true;document.exitPointerLock?.();$('scare').style.display='flex'}
+function animate(){requestAnimationFrame(animate);let dt=Math.min(clock.getDelta(),.04),t=clock.elapsedTime;
+if(started&&!dead){let f=new THREE.Vector3(-Math.sin(yaw),0,-Math.cos(yaw)),r=new THREE.Vector3(Math.cos(yaw),0,-Math.sin(yaw)),m=new THREE.Vector3();if(keys.KeyW||keys.ArrowUp)m.add(f);if(keys.KeyS||keys.ArrowDown)m.sub(f);if(keys.KeyD||keys.ArrowRight)m.add(r);if(keys.KeyA||keys.ArrowLeft)m.sub(r);
+if(m.length()){m.normalize().multiplyScalar((keys.ShiftLeft?7:4)*dt);camera.position.add(m)}camera.position.x=Math.max(-48,Math.min(48,camera.position.x));camera.position.z=Math.max(-65,Math.min(35,camera.position.z));camera.rotation.order='YXZ';camera.rotation.y=yaw;camera.rotation.x=pitch;camera.position.y=1.68+Math.sin(t*7)*(m.length()?(keys.ShiftLeft?.035:.014):.006);
+for(let i=0;i<8;i++)if(!foundPages.has(i)&&camera.position.distanceTo(pages[i].position)<1.7){send('collect-page',{page:i});}
+if(foundPages.size>0||enemyTimer>22){enemyTimer+=dt;creature.visible=true;let d=new THREE.Vector3(camera.position.x-creature.position.x,0,camera.position.z-creature.position.z),len=d.length();d.normalize();creature.position.x+=d.x*(.4+foundPages.size*.15)*dt;creature.position.z+=d.z*(.4+foundPages.size*.15)*dt;creature.lookAt(camera.position.x,2,camera.position.z);if(len<1.6)endGame()}
+let danger=creature.visible?Math.max(0,1-camera.position.distanceTo(creature.position)/22):0;camera.position.x+=(Math.random()-.5)*danger*danger*.05;camera.position.y+=(Math.random()-.5)*danger*danger*.04;$('flash').style.opacity=String(danger*.06*(.5+.5*Math.sin(t*19)));flashlight.intensity=4.2-danger*2.1;scene.fog.density=.038+danger*.018;
+sendAccum+=dt;if(sendAccum>.08){sendAccum=0;send('move',{x:camera.position.x,z:camera.position.z,yaw})}
+}
+renderer.render(scene,camera)}
+animate();addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight)});
+})();
+</script></body></html>
